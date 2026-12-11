@@ -32,68 +32,162 @@ type PackageInfo = {
   license?: string;
   size?: string;
   dependencies?: string[];
+  repository?: 'core' | 'extra';
+  downloadUrl?: string;
 };
 
-type RepositoryIndex = {
-  name?: string;
-  version?: string;
-  packages?: Record<string, PackageInfo>;
+type RepositoryStatus = {
+  name: 'core' | 'extra';
+  url: string;
+  status: 'loading' | 'online' | 'error';
+  packageCount: number;
+  error?: string;
 };
 
 type Menu = 'packages' | 'info' | null;
 
-const FALLBACK_PACKAGES: PackageInfo[] = [
-  {
-    name: 'hello',
-    version: '1.0.0',
-    file: 'packages/hello-1.0.0.rpm',
-    architecture: 'x86_64',
-    description: 'An example package for testing Lunareth OS package management.',
-    category: 'System',
-    license: 'MIT',
-    size: '4 KB',
-  },
+const REPOSITORIES = [
+  { name: 'core' as const, url: 'https://lunareth-proxy.meskylines17.workers.dev/repo/core/' },
+  { name: 'extra' as const, url: 'https://lunareth-proxy.meskylines17.workers.dev/repo/extra/' },
 ];
+
+function localName(element: Element | null | undefined) {
+  return element?.localName || element?.nodeName?.split(':').pop() || '';
+}
+
+function directChild(element: Element, name: string): Element | null {
+  return Array.from(element.children).find((child) => localName(child) === name) || null;
+}
+
+function childText(element: Element, name: string) {
+  return directChild(element, name)?.textContent?.trim() || '';
+}
+
+async function readPrimaryMetadata(url: string): Promise<Document> {
+  const response = await fetch(url, { cache: 'no-store' });
+  if (!response.ok) throw new Error(`Primary metadata returned HTTP ${response.status}`);
+
+  const bytes = await response.arrayBuffer();
+  let xmlText: string;
+  if (url.endsWith('.gz')) {
+    if (typeof DecompressionStream === 'undefined') {
+      throw new Error('This browser cannot decompress gzip repository metadata');
+    }
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    xmlText = await new Response(stream).text();
+  } else {
+    xmlText = new TextDecoder().decode(bytes);
+  }
+
+  const document = new DOMParser().parseFromString(xmlText, 'application/xml');
+  if (document.querySelector('parsererror')) throw new Error('The primary metadata XML is invalid');
+  return document;
+}
+
+async function loadRpmRepository(repo: typeof REPOSITORIES[number]): Promise<PackageInfo[]> {
+  const repomdResponse = await fetch(`${repo.url}repodata/repomd.xml`, { cache: 'no-store' });
+  if (!repomdResponse.ok) throw new Error(`repomd.xml returned HTTP ${repomdResponse.status}`);
+  const repomdText = await repomdResponse.text();
+  const repomd = new DOMParser().parseFromString(repomdText, 'application/xml');
+  if (repomd.querySelector('parsererror')) throw new Error('repomd.xml is invalid XML');
+
+  const primaryEntry = Array.from(repomd.getElementsByTagName('*')).find(
+    (element) => localName(element) === 'data' && element.getAttribute('type') === 'primary'
+  );
+  const location = primaryEntry && Array.from(primaryEntry.children).find(
+    (element) => localName(element) === 'location'
+  );
+  const href = location?.getAttribute('href');
+  if (!href) throw new Error('repomd.xml does not contain primary metadata');
+
+  const primaryUrl = new URL(href, repo.url).toString();
+  const primary = await readPrimaryMetadata(primaryUrl);
+  const packageElements = Array.from(primary.getElementsByTagName('*')).filter(
+    (element) => localName(element) === 'package'
+  );
+
+  return packageElements.map((element) => {
+    const name = childText(element, 'name');
+    const arch = childText(element, 'arch') || 'x86_64';
+    const versionElement = directChild(element, 'version');
+    const version = [versionElement?.getAttribute('ver'), versionElement?.getAttribute('rel')]
+      .filter(Boolean).join('-') || 'unknown';
+    const locationElement = directChild(element, 'location');
+    const packagePath = locationElement?.getAttribute('href') || '';
+    const format = Array.from(element.children).find((child) => localName(child) === 'format');
+    const license = format ? Array.from(format.getElementsByTagName('*')).find((child) => localName(child) === 'license')?.textContent?.trim() : '';
+    const group = childText(element, 'group') || '';
+    const summary = childText(element, 'summary');
+    const description = childText(element, 'description') || summary;
+    const sizeElement = directChild(element, 'size');
+    const sizeBytes = Number(sizeElement?.getAttribute('package') || 0);
+    const requires = format && Array.from(format.getElementsByTagName('*')).find((child) => localName(child) === 'requires');
+    const dependencies = requires ? Array.from(requires.getElementsByTagName('*'))
+      .filter((child) => localName(child) === 'entry' && child.getAttribute('name'))
+      .map((child) => child.getAttribute('name') as string).slice(0, 24) : [];
+
+    return {
+      name,
+      version,
+      file: packagePath,
+      architecture: arch,
+      description: description || 'A package available from the Lunareth repository.',
+      category: group || undefined,
+      license: license || undefined,
+      size: sizeBytes ? (sizeBytes < 1024 * 1024 ? `${(sizeBytes / 1024).toFixed(1)} KB` : `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`) : undefined,
+      dependencies,
+      repository: repo.name,
+      downloadUrl: new URL(packagePath, repo.url).toString(),
+    };
+  }).filter((pkg) => pkg.name && pkg.file);
+}
 
 export default function App() {
   const [copied, setCopied] = useState(false);
   const [copiedInstall, setCopiedInstall] = useState(false);
   const [activeMenu, setActiveMenu] = useState<Menu>(null);
   const [selectedPackage, setSelectedPackage] = useState<PackageInfo | null>(null);
-  const [repository, setRepository] = useState<RepositoryIndex | null>(null);
+  const [packages, setPackages] = useState<PackageInfo[]>([]);
+  const [repoStatuses, setRepoStatuses] = useState<RepositoryStatus[]>(
+    REPOSITORIES.map((repo) => ({ name: repo.name, url: repo.url, status: 'loading', packageCount: 0 }))
+  );
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All');
   const [refreshing, setRefreshing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [loadError, setLoadError] = useState('');
 
-  const repoUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/index.json`
-      : 'https://lunareth-repo.pages.dev/index.json';
-
-  const baseUrl =
-    typeof window !== 'undefined'
-      ? window.location.origin
-      : 'https://lunareth-repo.pages.dev';
+  const repoUrl = REPOSITORIES.map((repo) => repo.url).join('  |  ');
+  const baseUrl = REPOSITORIES[0].url;
 
   const loadRepository = async () => {
     setRefreshing(true);
-
-    try {
-      const response = await fetch(`/index.json?cache=${Date.now()}`);
-
-      if (!response.ok) {
-        throw new Error('Failed to load repository index');
+    setLoadError('');
+    const results = await Promise.all(REPOSITORIES.map(async (repo) => {
+      try {
+        const loadedPackages = await loadRpmRepository(repo);
+        return { repo, loadedPackages, error: '' };
+      } catch (error) {
+        return { repo, loadedPackages: [] as PackageInfo[], error: error instanceof Error ? error.message : 'Unable to load repository' };
       }
+    }));
 
-      const data: RepositoryIndex = await response.json();
-      setRepository(data);
-      setLastUpdated(new Date());
-    } catch {
-      setRepository(null);
-    } finally {
-      window.setTimeout(() => setRefreshing(false), 450);
+    const nextPackages = results.flatMap((result) => result.loadedPackages);
+    setPackages(nextPackages);
+    setRepoStatuses(results.map(({ repo, loadedPackages, error }) => ({
+      name: repo.name,
+      url: repo.url,
+      status: (error ? 'error' : 'online') as RepositoryStatus['status'],
+      packageCount: loadedPackages.length,
+      error: error || undefined,
+    })));
+    if (results.every((result) => result.error)) {
+      setLoadError('Could not load either repository. Check that the proxy allows browser CORS requests.');
+    } else if (results.some((result) => result.error)) {
+      setLoadError('One repository could not be loaded. Packages from the available repository are still shown.');
     }
+    setLastUpdated(new Date());
+    setRefreshing(false);
   };
 
   useEffect(() => {
@@ -121,17 +215,6 @@ export default function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
-
-  const packages: PackageInfo[] = useMemo(
-    () =>
-      repository?.packages
-        ? Object.entries(repository.packages).map(([name, pkg]) => ({
-            ...pkg,
-            name: pkg.name || name,
-          }))
-        : FALLBACK_PACKAGES,
-    [repository]
-  );
 
   const categories = useMemo(() => {
     const values = packages
@@ -367,17 +450,34 @@ export default function App() {
           <InfoCard
             icon={<CircleCheck className="w-4 h-4 text-emerald-400" />}
             label="Status"
-            value="Online"
-            valueClass="text-emerald-400"
+            value={repoStatuses.every((repo) => repo.status === 'online') ? 'Online' : repoStatuses.some((repo) => repo.status === 'online') ? 'Partial' : refreshing ? 'Loading' : 'Offline'}
+            valueClass={repoStatuses.every((repo) => repo.status === 'online') ? 'text-emerald-400' : 'text-amber-300'}
             delay="lunareth-delay-3"
           />
         </section>
+
+        <section className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
+          {repoStatuses.map((repo) => (
+            <div key={repo.name} className="bg-zinc-900/50 border border-zinc-800 rounded-2xl p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <span className={`w-2 h-2 rounded-full ${repo.status === 'online' ? 'bg-emerald-400' : repo.status === 'error' ? 'bg-red-400' : 'bg-amber-400'}`} />
+                  <span className="text-sm font-semibold text-white">{repo.name}</span>
+                </div>
+                <span className="text-xs font-mono text-stone-400">{repo.status === 'online' ? `${repo.packageCount} packages` : repo.status}</span>
+              </div>
+              <div className="text-[10px] text-stone-500 font-mono mt-2 break-all">{repo.url}</div>
+              {repo.error && <p className="text-[11px] text-red-300 mt-2">{repo.error}</p>}
+            </div>
+          ))}
+        </section>
+        {loadError && <div className="mt-3 rounded-xl border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-xs text-amber-200">{loadError}</div>}
 
         <section className="mt-4 bg-zinc-900/50 border border-zinc-800 rounded-2xl p-5 hover:border-zinc-700 transition-colors lunareth-fade-up lunareth-delay-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="min-w-0">
               <div className="text-xs text-stone-500 mb-2">
-                Repository index
+                RPM-MD repositories
               </div>
 
               <code className="block text-xs sm:text-sm text-[#9b7ede] font-mono truncate">
@@ -517,7 +617,7 @@ export default function App() {
             <Moon className="w-3.5 h-3.5 text-[#9b7ede]" />
             <span className="text-white font-semibold">Lunareth OS</span>
             <span>•</span>
-            <span>Made by allnew</span>
+            <span>Made by meskylines17</span>
           </div>
 
           <a
@@ -646,6 +746,7 @@ export default function App() {
                 <RepositoryInfo
                   repoUrl={repoUrl}
                   packageCount={packages.length}
+                  repoStatuses={repoStatuses}
                   copied={copied}
                   copyRepoUrl={() => copyText(repoUrl, 'repo')}
                   onRefresh={loadRepository}
@@ -728,6 +829,11 @@ export default function App() {
                   label="License"
                   value={selectedPackage.license || 'Unknown'}
                 />
+                <InfoCard
+                  icon={<Server className="w-3.5 h-3.5" />}
+                  label="Repository"
+                  value={selectedPackage.repository || 'Unknown'}
+                />
               </div>
 
               {selectedPackage.dependencies &&
@@ -752,7 +858,7 @@ export default function App() {
 
               <div className="flex gap-2">
                 <a
-                  href={`${baseUrl}/${selectedPackage.file}`}
+                  href={selectedPackage.downloadUrl || new URL(selectedPackage.file, baseUrl).toString()}
                   download
                   className="flex-1 px-4 py-2.5 rounded-xl bg-[#9b7ede] hover:bg-[#a88de5] text-zinc-950 font-semibold text-sm flex items-center justify-center gap-2 transition-all hover:-translate-y-0.5"
                 >
@@ -796,7 +902,7 @@ function PackageCard({
   detailed?: boolean;
   onDetails?: () => void;
 }) {
-  const packageUrl = `${baseUrl}/${pkg.file}`;
+  const packageUrl = pkg.downloadUrl || new URL(pkg.file, baseUrl).toString();
 
   return (
     <div className="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-5 hover:border-[#9b7ede]/25 hover:-translate-y-1 transition-all duration-300 group">
@@ -831,6 +937,7 @@ function PackageCard({
             <span>{pkg.architecture || 'x86_64'}</span>
             <span>•</span>
             <span>.rpm</span>
+            {pkg.repository && <><span>•</span><span className="text-[#b8a9fc]">{pkg.repository}</span></>}
 
             {pkg.size && (
               <>
@@ -886,6 +993,7 @@ function PackageCard({
 function RepositoryInfo({
   repoUrl,
   packageCount,
+  repoStatuses,
   copied,
   copyRepoUrl,
   onRefresh,
@@ -893,6 +1001,7 @@ function RepositoryInfo({
 }: {
   repoUrl: string;
   packageCount: number;
+  repoStatuses: RepositoryStatus[];
   copied: boolean;
   copyRepoUrl: () => void;
   onRefresh: () => void;
@@ -925,6 +1034,18 @@ function RepositoryInfo({
           label="Format"
           value=".rpm"
         />
+      </div>
+
+      <div className="space-y-2">
+        {repoStatuses.map((repo) => (
+          <div key={repo.name} className="rounded-xl bg-zinc-950 border border-zinc-800 p-3">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-semibold text-white">{repo.name}</span>
+              <span className={`text-[10px] ${repo.status === 'online' ? 'text-emerald-400' : repo.status === 'error' ? 'text-red-300' : 'text-amber-300'}`}>{repo.status} · {repo.packageCount} packages</span>
+            </div>
+            <code className="text-[10px] text-[#9b7ede] break-all">{repo.url}</code>
+          </div>
+        ))}
       </div>
 
       <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-4">
