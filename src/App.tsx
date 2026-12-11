@@ -46,9 +46,11 @@ type RepositoryStatus = {
 
 type Menu = 'packages' | 'info' | null;
 
+// Use the Pages domain as the stable repository URL.
+// Cloudflare Pages routes /core/* and /extra/* to the repository proxy.
 const REPOSITORIES = [
-  { name: 'core' as const, url: 'https://lunareth-proxy.meskylines17.workers.dev/repo/core/' },
-  { name: 'extra' as const, url: 'https://lunareth-proxy.meskylines17.workers.dev/repo/extra/' },
+  { name: 'core' as const, url: `${window.location.origin}/core/` },
+  { name: 'extra' as const, url: `${window.location.origin}/extra/` },
 ];
 
 function localName(element: Element | null | undefined) {
