@@ -1,0 +1,6 @@
+{
+  "name": "Lunareth OS",
+  "description": "Independent Linux From Scratch operating system hub and live Luna package repository browser for Lumina and Vortexa.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

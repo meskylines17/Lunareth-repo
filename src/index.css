@@ -1,0 +1,221 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    background-color: #0b0d12;
+    color: #f3f5f9;
+    color-scheme: dark;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+  }
+
+  code,
+  pre,
+  kbd,
+  samp {
+    font-family: var(--font-mono);
+  }
+}
+
+@keyframes lunar-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes lunar-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes drawer-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes drawer-slide-out {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+
+@keyframes backdrop-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes backdrop-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-settle {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes page-exit {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.994);
+  }
+}
+
+@keyframes topbar-open {
+  from {
+    opacity: 0;
+    transform: translateY(-14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-lunar-float {
+  animation: lunar-float 7s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
+.animate-lunar-orbit {
+  animation: lunar-orbit 48s linear infinite;
+}
+
+.animate-drawer-in {
+  animation: drawer-slide-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-drawer-out {
+  animation: drawer-slide-out 200ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.animate-backdrop-in {
+  animation: backdrop-fade-in 220ms ease-out both;
+}
+
+.animate-backdrop-out {
+  animation: backdrop-fade-out 200ms ease-in both;
+}
+
+.animate-fade-settle {
+  animation: fade-settle 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-page-enter {
+  animation: page-enter 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: opacity, transform;
+}
+
+.animate-page-exit {
+  animation: page-exit 180ms cubic-bezier(0.4, 0, 1, 1) both;
+  will-change: opacity, transform;
+  pointer-events: none;
+}
+
+.animate-topbar-open {
+  animation: topbar-open 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-topbar-item {
+  animation: topbar-open 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Scroll-triggered wave fade-in for buttons, cards, and interactive rows */
+.wave-item {
+  opacity: 0;
+  transform: translateY(16px) scale(0.985);
+  transition:
+    opacity 460ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 460ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition-delay: var(--wave-delay, 0ms);
+  will-change: opacity, transform;
+}
+
+.wave-item[data-visible="true"] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-lunar-float,
+  .animate-lunar-orbit,
+  .animate-drawer-in,
+  .animate-drawer-out,
+  .animate-backdrop-in,
+  .animate-backdrop-out,
+  .animate-fade-settle,
+  .animate-page-enter,
+  .animate-page-exit,
+  .animate-topbar-open,
+  .animate-topbar-item {
+    animation: none !important;
+  }
+  .wave-item {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+}
