@@ -1,0 +1,5 @@
+/core  https://lunareth-proxy.meskylines17.workers.dev/repo/core  302
+/core/*  https://lunareth-proxy.meskylines17.workers.dev/repo/core/:splat  302
+/extra  https://lunareth-proxy.meskylines17.workers.dev/repo/extra  302
+/extra/*  https://lunareth-proxy.meskylines17.workers.dev/repo/extra/:splat  302
+/*  /index.html  200

@@ -9,6 +9,7 @@ import { Footer } from './components/Footer';
 import type { AppSection } from './components/Footer';
 import type { LunarethPackage, RepoCatalogResponse } from './types/package';
 import { DOC_CHAPTERS } from './data/lunarethDocs';
+import { fetchCatalogWithFallback } from './utils/repodataClient';
 
 const SECTION_PATHS: Record<AppSection, string> = {
   overview: '/',
@@ -92,14 +93,7 @@ export default function App() {
     setError(null);
 
     try {
-      const endpoint = forceRefresh ? '/api/refresh' : '/api/packages';
-      const res = await fetch(endpoint, {
-        method: forceRefresh ? 'POST' : 'GET',
-      });
-      if (!res.ok) {
-        throw new Error(`Repository API returned HTTP ${res.status}`);
-      }
-      const data = (await res.json()) as RepoCatalogResponse;
+      const data = await fetchCatalogWithFallback(forceRefresh);
       setCatalog(data);
     } catch (err) {
       setError(
@@ -114,6 +108,21 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const rawPath = window.location.pathname;
+    if (rawPath === '/core' || rawPath.startsWith('/core/')) {
+      const sub = rawPath.slice('/core'.length);
+      window.location.replace(
+        `https://lunareth-proxy.meskylines17.workers.dev/repo/core${sub}`
+      );
+      return;
+    }
+    if (rawPath === '/extra' || rawPath.startsWith('/extra/')) {
+      const sub = rawPath.slice('/extra'.length);
+      window.location.replace(
+        `https://lunareth-proxy.meskylines17.workers.dev/repo/extra${sub}`
+      );
+      return;
+    }
     loadCatalog(false);
   }, [loadCatalog]);
 
